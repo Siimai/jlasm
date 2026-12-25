@@ -71,10 +71,13 @@ jlasm check hello.jlasm
 # Assemble into ./out/demo/Hello.class
 jlasm build hello.jlasm -o out/
 
+# Run directly with plain java (no jlasm runtime needed)
+java -cp out demo.Hello
+
 # Inspect generated JVM bytecode, constant pool, and StackMapTable
 jlasm disasm out/demo/Hello.class
 
-# Assemble to a temp directory and run under `java -Xverify:all`
+# Or assemble and run in one step under `java -Xverify:all`
 jlasm run hello.jlasm
 ```
 
@@ -437,6 +440,17 @@ When resolving external fields, methods, and class hierarchies, `jlasm` searches
    - `$JAVA_HOME/jmods/*.jmod` if `lib/modules` is absent.
 4. **Built-in core JDK fallback** — covers common `java.lang`, `java.io`, and `java.util` classes when no JVM installation is present at compile time.
 5. **Explicit `-> RetType` hint / destination-type synthesis** — if a class is absent from all classpath sources.
+
+### Running Compiled `.class` Files with Plain `java`
+
+Emitted `.class` files are standard JVM bytecode with **zero JLASM runtime dependencies**. Once built, they do not need `jlasm` installed to run:
+
+```bash
+jlasm build examples/billing.jlasm -o out/
+java -cp out com.example.Billing
+```
+
+They can also be packaged into standard `.jar` archives and executed or imported by Java, Kotlin, Scala, or any other JVM language. The only requirement is that the runtime JVM version is greater than or equal to `--target` (default Java 17; pass `--target 8`, `--target 11`, etc. when targeting older JVMs).
 
 ### Calling JLASM from Java (and Vice Versa)
 
