@@ -1,0 +1,162 @@
+name: Build macOS (Lion Core 2+)
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-macos:
+    name: macOS 10.7 Lion (Core 2+) & Universal
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Rust 1.73.0 is the last toolchain whose precompiled libstd supports
+      # Mac OS X 10.7 Lion (1.74+ raised the minimum to macOS 10.12 Sierra)
+      # and keeps the x86_64-apple-darwin baseline at Core 2 (no SSE4.1).
+      - name: Install Rust 1.73.0 toolchain
+        uses: dtolnay/rust-toolchain@1.73.0
+        with:
+          targets: x86_64-apple-darwin,aarch64-apple-darwin
+
+      - name: Run test suite
+        run: cargo test --locked
+
+      - name: Build x86_64-apple-darwin (Mac OS X 10.7 Lion, Core 2+)
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "10.7"
+          RUSTFLAGS: "-C target-cpu=core2 -C link-arg=-mmacosx-version-min=10.7"
+        run: |
+          cargo build --release --locked --target x86_64-apple-darwin
+
+      - name: Verify Mac OS X 10.7 Lion & Core 2 compatibility
+        run: |
+          set -euo pipefail
+          BIN="target/x86_64-apple-darwin/release/jlasm"
+
+          echo "=== file ==="
+          file "$BIN"
+
+          echo "=== otool -L ==="
+          otool -L "$BIN"
+
+          echo "=== load commands (version / dyld) ==="
+          otool -l "$BIN" | grep -E -A 4 'LC_VERSION_MIN_MACOSX|LC_BUILD_VERSION|LC_DYLD_CHAINED_FIXUPS|LC_DYLD_EXPORTS_TRIE|LC_DYLD_INFO' || true
+
+          echo "=== imported symbols (nm -u) ==="
+          nm -u "$BIN"
+
+          # 1. Must use LC_VERSION_MIN_MACOSX targeting 10.7 (not LC_BUILD_VERSION or chained fixups)
+          if ! otool -l "$BIN" | grep -A 3 'LC_VERSION_MIN_MACOSX' | grep -q 'version 10.7'; then
+            echo "ERROR: Binary does not declare LC_VERSION_MIN_MACOSX version 10.7"
+            exit 1
+          fi
+          if otool -l "$BIN" | grep -qE 'LC_BUILD_VERSION|LC_DYLD_CHAINED_FIXUPS|LC_DYLD_EXPORTS_TRIE'; then
+            echo "ERROR: Binary contains modern Mach-O load commands unsupported by Mac OS X 10.7 Lion"
+            exit 1
+          fi
+
+          # 2. Must link only libSystem.B.dylib
+          EXTRA_LIBS=$(otool -L "$BIN" | tail -n +2 | awk '{print $1}' | grep -v '^/usr/lib/libSystem\.B\.dylib$' || true)
+          if [ -n "$EXTRA_LIBS" ]; then
+            echo "ERROR: Unexpected dynamic library dependencies:"
+            echo "$EXTRA_LIBS"
+            exit 1
+          fi
+
+          # 3. Must not import post-10.7 libSystem symbols
+          FORBIDDEN_SYMS='(___chkstk_darwin|_getentropy|_clock_gettime|_os_unfair_lock|_os_log_|_aligned_alloc|_posix_spawn_file_actions_addchdir_np|_clonefile|_utimensat|_futimens|_getrandom)'
+          BAD_SYMS=$(nm -u "$BIN" | grep -E "$FORBIDDEN_SYMS" || true)
+          if [ -n "$BAD_SYMS" ]; then
+            echo "ERROR: Binary imports symbols not available on Mac OS X 10.7 Lion:"
+            echo "$BAD_SYMS"
+            exit 1
+          fi
+
+          # 4. Must not emit post-Core-2 instructions (SSE4.1, SSE4.2, POPCNT, AVX, BMI, etc.)
+          FORBIDDEN_INSNS='^(popcnt|crc32|round[ps][sd]|blend[vp]?[ps][sd]|pblend|pmuldq|pmulld|pinsr[bdq]|pextr[bdqw]|ptest|pcmpeqq|pcmpgtq|pcmp[ei]str[im]|packusdw|pmax[su][bd]|pmin[su][bd]|pmov[sz]x|dp[ps][sd]|mpsadbw|phminposuw|movntdqa|insertps|extractps|lzcnt|tzcnt|andn|bextr|blsi|blsmsk|blsr|bzhi|mulx|pdep|pext|rorx|sarx|shlx|shrx|v(mov|add|sub|mul|div|pxor|pand|por|padd|psub|pmul|pcmpeq|pcmpgt|zeroupper|broadcast|fmadd|fnmadd|fmsub|fnmsub|perm|shuf|insert|extract|blend|test|xor|and|or))'
+          BAD_INSNS=$(objdump -d --no-show-raw-insn "$BIN" | awk '/^[[:space:]]*[0-9a-f]+:/ { print $2 }' | grep -E "$FORBIDDEN_INSNS" | sort -u || true)
+          if [ -n "$BAD_INSNS" ]; then
+            echo "ERROR: Binary contains instructions unsupported on Core 2:"
+            echo "$BAD_INSNS"
+            exit 1
+          fi
+
+          echo "Verified: Mac OS X 10.7 Lion ABI and Core 2 ISA checks passed."
+
+      - name: Build aarch64-apple-darwin (Apple Silicon, macOS 11.0+)
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+
+      - name: Create Universal binary and release archives
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+
+          X86_BIN="target/x86_64-apple-darwin/release/jlasm"
+          ARM_BIN="target/aarch64-apple-darwin/release/jlasm"
+
+          strip "$X86_BIN"
+          strip "$ARM_BIN"
+          codesign --force --sign - "$ARM_BIN"
+
+          lipo -create "$X86_BIN" "$ARM_BIN" -output dist/jlasm-universal
+          lipo -info dist/jlasm-universal
+
+          # Smoke-test built binaries
+          "$ARM_BIN" --help > /dev/null
+          ./dist/jlasm-universal --help > /dev/null
+          ./dist/jlasm-universal check examples/hello.jlasm
+
+          # Package tarballs
+          mkdir -p dist/pkg-x86_64 dist/pkg-aarch64 dist/pkg-universal
+          cp "$X86_BIN" README.md MANUAL.md dist/pkg-x86_64/
+          cp "$ARM_BIN" README.md MANUAL.md dist/pkg-aarch64/
+          cp dist/jlasm-universal dist/pkg-universal/jlasm
+          cp README.md MANUAL.md dist/pkg-universal/
+
+          tar -czf dist/jlasm-x86_64-apple-darwin-lion.tar.gz -C dist/pkg-x86_64 .
+          tar -czf dist/jlasm-aarch64-apple-darwin.tar.gz -C dist/pkg-aarch64 .
+          tar -czf dist/jlasm-universal-apple-darwin.tar.gz -C dist/pkg-universal .
+
+          shasum -a 256 dist/*.tar.gz > dist/SHA256SUMS.txt
+          cat dist/SHA256SUMS.txt
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: jlasm-macos
+          path: |
+            dist/jlasm-x86_64-apple-darwin-lion.tar.gz
+            dist/jlasm-aarch64-apple-darwin.tar.gz
+            dist/jlasm-universal-apple-darwin.tar.gz
+            dist/SHA256SUMS.txt
+
+  release:
+    name: Publish GitHub Release
+    needs: build-macos
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: jlasm-macos
+          path: dist
+
+      - name: Upload Release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
