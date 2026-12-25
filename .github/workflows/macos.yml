@@ -82,7 +82,10 @@ jobs:
           fi
 
           # 4. Must not emit post-Core-2 instructions (SSE4.1, SSE4.2, POPCNT, AVX, BMI, etc.)
-          FORBIDDEN_INSNS='^(popcnt|crc32|round[ps][sd]|blend[vp]?[ps][sd]|pblend|pmuldq|pmulld|pinsr[bdq]|pextr[bdqw]|ptest|pcmpeqq|pcmpgtq|pcmp[ei]str[im]|packusdw|pmax[su][bd]|pmin[su][bd]|pmov[sz]x|dp[ps][sd]|mpsadbw|phminposuw|movntdqa|insertps|extractps|lzcnt|tzcnt|andn|bextr|blsi|blsmsk|blsr|bzhi|mulx|pdep|pext|rorx|sarx|shlx|shrx|v(mov|add|sub|mul|div|pxor|pand|por|padd|psub|pmul|pcmpeq|pcmpgt|zeroupper|broadcast|fmadd|fnmadd|fmsub|fnmsub|perm|shuf|insert|extract|blend|test|xor|and|or))'
+          # Note: pmaxub/pminub/pmaxsw/pminsw are SSE2 (supported on Core 2), and
+          # `tzcnt` (F3 0F BC) is encoded identically to `rep bsf`, which LLVM emits
+          # for non-zero operands and executes as `bsf` on Core 2.
+          FORBIDDEN_INSNS='^(popcnt|crc32|round[ps][sd]|blend[vp]?[ps][sd]|pblend|pmuldq|pmulld|pinsr[bdq]|pextr[bdqw]|ptest|pcmpeqq|pcmpgtq|pcmp[ei]str[im]|packusdw|pmax(sb|sd|ud|uw)|pmin(sb|sd|ud|uw)|pmov[sz]x|dp[ps][sd]|mpsadbw|phminposuw|movntdqa|insertps|extractps|lzcnt|andn|bextr|blsi|blsmsk|blsr|bzhi|mulx|pdep|pext|rorx|sarx|shlx|shrx|v(mov|add|sub|mul|div|pxor|pand|por|padd|psub|pmul|pcmpeq|pcmpgt|zeroupper|broadcast|fmadd|fnmadd|fmsub|fnmsub|perm|shuf|insert|extract|blend|test|xor|and|or))'
           BAD_INSNS=$(objdump -d --no-show-raw-insn "$BIN" | awk '/^[[:space:]]*[0-9a-f]+:/ { print $2 }' | grep -E "$FORBIDDEN_INSNS" | sort -u || true)
           if [ -n "$BAD_INSNS" ]; then
             echo "ERROR: Binary contains instructions unsupported on Core 2:"
