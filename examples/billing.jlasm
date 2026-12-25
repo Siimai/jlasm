@@ -1,0 +1,59 @@
+MODULE  com.example.Billing
+IMPORT  Sys = java.lang.System
+IMPORT  PS  = java.io.PrintStream
+
+DSECT   Order
+  price DS  F64
+  qty   DS  I32
+ENDSECT
+
+CSECT
+
+PROC  sumOrders(orders:ARR<REF<Order>>) -> F64
+  REG   i:I32, n:I32, one:I32
+  REG   total:F64, p:F64, qd:F64, line:F64
+  REG   q:I32, cur:REF<Order>
+
+  LDI   i, 0
+  LDI   one, 1
+  LDI   total, 0.0
+  LEN   n, orders
+
+LOOP:
+  BGE   i, n, DONE
+  GETA  cur, orders[i]
+  GETF  p, cur.price
+  GETF  q, cur.qty
+  CAST  qd, q
+  MUL   line, p, qd
+  ADD   total, total, line
+  ADD   i, i, one
+  B     LOOP
+
+DONE:
+  RET   total
+ENDPROC
+
+PROC  main(args:ARR<STR>) -> VOID
+  REG   arr:ARR<REF<Order>>, o1:REF<Order>
+  REG   idx:I32, cnt:I32, qty:I32
+  REG   price:F64, res:F64, out:REF<PS>
+
+  LDI   cnt, 1
+  LDI   idx, 0
+  NEWARR arr, REF<Order>, cnt
+
+  NEW   o1, REF<Order>
+  LDI   price, 19.50
+  LDI   qty, 3
+  SETF  o1.price, price
+  SETF  o1.qty, qty
+  SETA  arr[idx], o1
+
+  CALLS res = com.example.Billing.sumOrders(arr)
+  GETS  out, Sys.out
+  CALLV out.println(res)
+  RET
+ENDPROC
+
+END

@@ -1,0 +1,20 @@
+* Hello World example using an HLASM-style MACRO
+MODULE  examples.Hello
+IMPORT  Sys = java.lang.System
+
+MACRO
+  PRINTLN &MSG
+  GETS    _out_&SYSNDX, Sys.out
+  CALLV   _out_&SYSNDX.println(&MSG)
+MEND
+
+CSECT
+
+PROC  main(args:ARR<STR>) -> VOID
+  REG   msg:STR
+  LDI   msg, "Hello from JLASM!"
+  PRINTLN msg
+  RET
+ENDPROC
+
+END

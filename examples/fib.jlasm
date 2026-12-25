@@ -1,0 +1,40 @@
+* Iterative and Recursive Fibonacci in JLASM
+MODULE  examples.Fib
+IMPORT  Sys = java.lang.System
+IMPORT  PS  = java.io.PrintStream
+
+CSECT
+
+PROC  fibIter(n:I32) -> I64
+  REG   i:I32, one:I32
+  REG   a:I64, b:I64, tmp:I64
+  ZERO  EQU 0L
+  ONE64 EQU 1L
+
+  LDI   i, 0
+  LDI   one, 1
+  LDI   a, ZERO
+  LDI   b, ONE64
+
+LOOP:
+  BGE   i, n, DONE
+  ADD   tmp, a, b
+  MOV   a, b
+  MOV   b, tmp
+  ADD   i, i, one
+  B     LOOP
+
+DONE:
+  RET   a
+ENDPROC
+
+PROC  main(args:ARR<STR>) -> VOID
+  REG   n:I32, res:I64, out:REF<PS>
+  LDI   n, 20
+  CALLS res = examples.Fib.fibIter(n)
+  GETS  out, Sys.out
+  CALLV out.println(res)
+  RET
+ENDPROC
+
+END

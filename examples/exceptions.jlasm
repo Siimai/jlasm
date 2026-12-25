@@ -1,0 +1,64 @@
+* Demonstrates TRY/CATCH/THROW, CAST, IS, INIT, DC constants, and CALLI
+MODULE  examples.Exceptions
+IMPORT  Sys  = java.lang.System
+IMPORT  PS   = java.io.PrintStream
+IMPORT  Arith = java.lang.ArithmeticException
+IMPORT  SB   = java.lang.StringBuilder
+IMPORT  CS   = java.lang.CharSequence
+
+VERSION DC STR "0.1"
+
+CSECT
+
+PROC  safeDiv(a:I32, b:I32) -> I32
+  REG   res:I32, ex:REF<Arith>, zero:I32
+
+  TRY   L_TRY, L_END, Arith -> L_CATCH
+
+L_TRY:
+  DIV   res, a, b
+L_END:
+  RET   res
+
+L_CATCH:
+  CATCH ex
+  LDI   zero, 0
+  RET   zero
+ENDPROC
+
+PROC  testInterfaceAndChecks(x:OBJ) -> I32
+  REG   is_str:BOOL, s:STR, cs:REF<CS>, n:I32, sb:REF<SB>, built:STR
+
+  IS    is_str, x, STR
+  LDI   n, 0
+  BNULL x, DONE
+
+  NEW   sb, REF<SB>
+  LDI   s, "prefix:"
+  INIT  sb, (s)
+  CALLV sb.append(x)
+  CALLV built = sb.toString()
+  CAST  cs, built
+  CALLI n = cs.length()
+
+DONE:
+  RET   n
+ENDPROC
+
+PROC  main(args:ARR<STR>) -> VOID
+  REG   a:I32, b:I32, q:I32, len:I32, ver:STR, hello:STR, obj:OBJ, out:REF<PS>
+  LDI   a, 10
+  LDI   b, 0
+  CALLS q = examples.Exceptions.safeDiv(a, b)
+  LDI   hello, "world"
+  MOV   obj, hello
+  CALLS len = examples.Exceptions.testInterfaceAndChecks(obj)
+  GETS  ver, examples.Exceptions.VERSION
+  GETS  out, Sys.out
+  CALLV out.println(ver)
+  CALLV out.println(q)
+  CALLV out.println(len)
+  RET
+ENDPROC
+
+END

@@ -297,7 +297,7 @@ The JVM's JIT compiler (C2/Graal) optimizes away the redundant load/store traffi
 
 ## 8. Rust Assembler Architecture & Lowering Pipeline
 
-`jlasm` is a single standalone Rust binary targeting **JVM class file version 61.0 (Java 17)** by default (configurable via `--target`), with minimal crate dependencies (`clap` for CLI, `zip` for reading `.jar`/`.jmod` archives, and `serde`/`serde_json` for machine-readable diagnostics).
+`jlasm` is a single standalone Rust binary targeting **JVM class file version 61.0 (Java 17)** by default (configurable via `--target`), with minimal crate dependencies (`clap` for CLI, `miniz_oxide` for `.jar`/`.jmod`/`jimage` decompression, and `serde`/`serde_json` for machine-readable diagnostics).
 
 ### 8.1 Crate Layout
 
@@ -311,10 +311,10 @@ jlasm/
     ├── parser.rs          # Recursive-descent line parser
     ├── macro_exp.rs       # MACRO/MEND expander with &SYSNDX counter
     ├── sema.rs            # Register slot allocator & type checker
-    ├── classpath.rs       # Lightweight .class header reader (.jar/.jmod)
+    ├── classpath.rs       # Lightweight .class header reader (jimage/.jmod/.jar/dir)
     ├── emit.rs            # 3-address -> JVM bytecode lowering
     ├── classfile/
-    │   ├── mod.rs         # Binary .class encoder (big-endian)
+    │   ├── mod.rs         # Binary .class encoder & disassembler (big-endian)
     │   ├── cp.rs          # Deduplicating Constant Pool builder
     │   ├── opcodes.rs     # JVM opcode constants
     │   └── stackmap.rs    # Deterministic StackMapTable generator
@@ -327,16 +327,17 @@ In a general Java compiler, generating `StackMapTable` frames requires a full ab
 
 1. **Zero-init prologue:** Every non-parameter `REG` is initialized to its zero/null value at the start of the `PROC`, so every slot has a known, fixed verification type at every bytecode offset.
 2. **Empty stack at labels:** Every JLASM instruction pops everything it pushes before finishing. Therefore:
-   - At any normal branch target label, the `full_frame` is simply `locals = [all declared register types]`, `stack = []`.
+   - At any normal branch target label (including `pc = 0` when targeted) and at any instruction immediately following an unconditional control transfer (`B`, `RET`, `THROW`, per JVMS §4.10.1.6), the `full_frame` is simply `locals = [all declared register types]`, `stack = []`.
    - At a `CATCH` handler label, the `full_frame` is `locals = [all declared register types]`, `stack = [Object(ExType)]` (immediately consumed by `astore` on the `CATCH Rd` instruction).
 
 ### 8.3 Classpath & External Symbol Resolution
 
-To resolve calls like `CALLV out.println(res)` without requiring a running JVM at compile time, `classpath.rs` parses only the constant pool, field table, and method table headers of `.class` files inside:
-- `$JAVA_HOME/jmods/java.base.jmod` (and other standard JDK `.jmod` files, which are standard ZIP archives), and
-- Any user-supplied `-cp / --classpath` `.jar` files or directories.
+To resolve calls like `CALLV out.println(res)` without requiring a running JVM at compile time, `classpath.rs` parses only the constant pool, field table, and method table headers of `.class` files from:
+- Any user-supplied `-cp / --classpath` `.jar` files, `.jmod` files, `jimage` archives, or class directories,
+- `$JAVA_HOME/lib/modules` (the Java 9+ `jimage` runtime image, present on both JREs and JDK 24+ JEP 493 builds; auto-discovered via `JAVA_HOME` or `java` on `PATH`), or `$JAVA_HOME/jmods/*.jmod` when `lib/modules` is absent, and
+- A built-in core JDK signature table as a fallback when no JVM installation is present on the host.
 
-For rapid prototyping before `classpath.rs` is complete, `CALLS`/`CALLV`/`CALLI` also accept an optional explicit signature hint (`-> VOID` or `-> I32`).
+For external classes not available on the classpath, `CALLS`/`CALLV`/`CALLI` also accept an optional explicit return-type hint (`-> VOID` or `-> I32`).
 
 ### 8.4 CLI & LLM Verify-and-Fix Loop
 
